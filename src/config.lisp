@@ -1,6 +1,6 @@
 (defpackage :config
   (:use :cl)
-  (:export :read-config-file :load-config))
+  (:export :read-config-file :load-config :config-pathnames))
 
 (in-package :config)
 
@@ -73,10 +73,20 @@ name2 = value2
 			      (uiop:xdg-config-pathnames "m3f.conf"))
 	  when file
 	  do (read-config-file file :add-to config))
-    (loop for dir in (mapcar #'uiop:directory-exists-p (uiop:xdg-config-pathnames "m3f"))
+    (loop for dir in (mapcar #'uiop:directory-exists-p (uiop:xdg-config-pathnames "m3f/"))
 	  when dir
 	  do (loop for file in (uiop:directory-files dir)
 		   when (or (pathname-match-p file "*.conf")
 			    (pathname-match-p file "*.txt"))
 		   do (read-config-file file :add-to config)))
     config))
+
+(defun config-pathnames ()
+  (concatenate
+   'list
+   (uiop:xdg-config-pathnames "m3f.conf")
+   (mapcan #'(lambda (d)
+	       (if (uiop:directory-exists-p d)
+		   (list d)
+		   nil))
+	   (uiop:xdg-config-pathnames "m3f/"))))

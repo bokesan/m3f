@@ -50,6 +50,19 @@
 
 ;;; ---
 
+(defun show-config (verbose)
+  (format t "m3f version ~A~%" *version*)
+  (let ((lisp (lisp-implementation-type))
+	(ver (lisp-implementation-version)))
+    (cond ((and lisp ver)
+	   (format t "Built with ~A ~A~%" lisp ver))
+	  ((or lisp ver)
+	   (format t "Built with ~A~%" (or lisp ver)))
+	  (t
+	   (format t "Build information not available.~%"))))
+  (format t "Config locations: ~{~A~^ ~}~%"
+	  (config:config-pathnames)))
+
 
 
 (declaim (ftype (function ((or null string)) (or null pathname)) ensure-directory))
@@ -78,10 +91,13 @@ Signal an error if that directory does not exist."
   (with-options (cmd
 		 (map-p detail unknown no-volatile privacy decode-words x-mode
 		  f-number focal-length lens output-dir force verbose max-bytes
-		  config-file)
+		  config-file show-config)
 		 files)
+    (when show-config
+      (show-config verbose))
     (if (null files)
-	(clingon:print-usage cmd t)
+	(unless show-config
+	  (clingon:print-usage cmd t))
 	(let ((config (if config-file
 			  (config:read-config-file config-file)
 			  (config:load-config)))
@@ -123,6 +139,9 @@ Signal an error if that directory does not exist."
 (defun top-level/options ()
   "Creates and returns the options for the top-level command"
   (list
+   (clingon:make-option
+    :flag :long-name "show-config" :key :show-config
+    :description "show build and configuration info")
    (clingon:make-option
     :string :long-name "config" :key :config-file
     :description "load configuration from this file instead of default locations")

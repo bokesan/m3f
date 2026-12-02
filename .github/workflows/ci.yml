@@ -66,6 +66,8 @@ jobs:
         path: m3f.exe
 
   build-ccl:
+    # skip it because CCL does not seem to implement :if-exists :rename
+    if: false
     runs-on: macos-15
     steps:
     - uses: actions/checkout@v7

@@ -11,7 +11,7 @@
 	(lens (tag-value tiff #xA434))
 	(val (tag-value tiff tag)))
     (when val
-      (format t "#x~,4x: ~S ~S ~S~%" tag val lens cam))))
+      (format t "#x~4,'0x: ~S ~S ~S~%" tag val lens cam))))
 
 (defun summary (tiff &key (stream t) privacy)
   "Show metadata summary as in Phocus \"Capture Info\" tab."
@@ -28,7 +28,11 @@
 	  (exposure-mode (tag-value tiff #x8822))
 	  (tag0017 (tag-value tiff #x0017))
 	  (tag0018 (tag-value tiff #x0018)))
-      (tags "Device" #x0110 #x0015)
+      (let ((device (tag-value tiff :default "" #x0110 #x0015))
+	    (firmware (tag-value tiff #x0131)))
+	(val "Device" (if (and firmware (plusp (length device)))
+			  (format nil "~A, firmware ~A" device firmware)
+			  device)))
       (unless privacy
 	(tags "Created" #x9003))
       (label "Dimensions")
@@ -144,17 +148,42 @@
 
 (defun detail (tiff &key (stream t) (filter :known) max-bytes words)
   "Show TIFF IFDs with entries."
-  (let ((tags (make-tag-table (list *standard-tags* hasselblad:*makernote-tags*))))
-    (format stream "Number of IFDs: ~D~%" (length (tiff-ifds tiff)))
+  (let ((tags (make-tag-table (list *standard-tags* hasselblad:*makernote-tags*)))
+	(ifds (collect-ifds tiff)))
+    (format stream "Number of IFDs: ~D~%" (length ifds))
     (map nil
 	 #'(lambda (ifd) (show-ifd ifd tags :stream stream :filter filter :max-bytes max-bytes :words words))
-	 (tiff-ifds tiff))))
+	 ifds)))
 
 (defun layout (tiff &optional (stream t))
   "Show TIFF file layout."
   (format stream "File layout:~%")
   (report-regions tiff stream))
 
+(declaim (ftype (function ((unsigned-byte 32)) (integer 0 32)) ntz))
+(defun ntz (x)
+  (declare (type (unsigned-byte 32) x))
+  (declare (optimize speed))
+  (logcount (logand (lognot x) (- x 1) #xffffffff)))
+
+(defun clp2 (x)
+  "Return the smallest power-of-two that is greater than or equal to X."
+  (declare (type (unsigned-byte 32) x))
+  (if (zerop x)
+      0
+      (ash 1 (integer-length (1- x)))))
+
+(defun padding-p (from to)
+  "Might a range from FROM to TO be padding?
+If TO could be aligned to a power-of-two, returns the lowest (at least 1) and highest N
+such that 2^N is the alignment.
+If not, returns NIL."
+  (declare (type (unsigned-byte 32) from to))
+  (let ((pwr (ntz to))
+	(size (- to from)))
+    (if (and (> pwr 0) (< 0 size (ash 1 pwr)))
+	(values (max 1 (ntz (clp2 size))) pwr)
+	nil)))
 
 (defun show-ifd (ifd tags &key (stream t) filter max-bytes words)
   (declare (type ifd ifd))
@@ -178,7 +207,14 @@
       (let ((start (region-start region))
 	    (end (region-end region)))
 	(cond ((> start last)
-	       (format s "  ~8,'0X - ~8,'0X ~9D  ???~%  " last start (- start last)))
+	       (format s "  ~8,'0X - ~8,'0X ~9D  ~A~%  " last start (- start last)
+		       (multiple-value-bind (least most)
+			   (padding-p last start)
+			 (cond ((not least) "???")
+			       ((= least most)
+				(format nil "padding to boundary? (2^~D)" least))
+			       (t
+				(format nil "padding to boundary? (2^~D - 2^~D)" least most))))))
 	      ((< start last)
 	       (format s "O "))
 	      (t (format s "  ")))

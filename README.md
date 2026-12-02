@@ -51,3 +51,57 @@ I need help with that; see [the wiki](https://github.com/bokesan/m3f/wiki).
 Running `m3f` without arguments will display detailed usage
 information.
 
+### Writing lens information into 3FR files
+
+`m3f` can also write lens metadata into 3FR files, for example for
+phots taken using dumb adapters or using a digital back on
+a technical camera.
+
+Setting the focal length and aperture:
+
+    $ m3f --focallength=135 -fnumber=5.6 B0001234.3FR
+
+You can also set the lens name and serial number.
+To use this feature, you need to prepare
+a configuration file with your lens data. The format is quite simple.
+Each lens starts with the line "[lens]" followed by the lens information.
+Empty lines and lines having "#" as the first non-whitespace character
+are skipped. The order of fields within a lens entry does not matter.
+Here is an example:
+
+```
+[lens]
+name = My Prime Lens 1.4/400
+make = Wonder Co.
+focal length = 400
+max aperture = 1.4
+serial number = 12345AA
+tag = fast400, theWonder
+
+[lens]
+tag = 12-800
+name = Tiny Zoom 12-800 f13-22
+make = Tiny Lenses Inc.
+max aperture = 13 - 22
+focal length = 12 - 800
+serial number = abcde123
+```
+
+Name the file `m3f.conf` and put it into your user configuration directory,
+typically `$HOME/.config` on Linux and macOS, and `%APPDATA%` /
+`\Users\<Name>\AppData\Roaming` on Windows.
+You can also use multiple files by creating a subdirectory `m3f` in
+the configuration directory. `m3f` will read all files with one of the extensions
+`.conf` or `.txt` in that subdirectory.
+
+Setting the lens and aperture:
+
+    $ m3f --lens=thewonder -fnumber=6.7 B0002345.3FR
+
+The name you use with the `--lens` option is matched against the names you
+gave in the `tag` field of that lens. Matching ignores case.
+
+For prime lenses, the focal length from the lens data will be used, so
+you don't need to specify it. For zoom lenses, include the focal length:
+
+    $ m3f --lens=12-800 -fnumber=29 -focallength=50 B0003456.3FR

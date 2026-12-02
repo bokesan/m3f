@@ -54,7 +54,7 @@ information.
 ### Writing lens information into 3FR files
 
 `m3f` can also write lens metadata into 3FR files, for example for
-phots taken using dumb adapters or using a digital back on
+photos taken using dumb adapters or using a digital back on
 a technical camera.
 
 Setting the focal length and aperture:

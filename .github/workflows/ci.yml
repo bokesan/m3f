@@ -17,12 +17,12 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
-    - name: Install SBCL on Linux
+    - name: Install SBCL and ExifTool on Linux
       if: ${{ startsWith(matrix.os, 'ubuntu') }}
-      run: sudo apt-get install sbcl
-    - name: Install SBCL on macOS
+      run: sudo apt-get install sbcl libimage-exiftool-perl
+    - name: Install SBCL and ExifTool on macOS
       if: ${{ startsWith(matrix.os, 'mac') }}
-      run: brew install sbcl
+      run: brew install sbcl exiftool
 
     - name: Download Quicklisp
       run: curl -O https://beta.quicklisp.org/quicklisp.lisp
@@ -46,8 +46,8 @@ jobs:
 
     - uses: actions/checkout@v7
 
-    - name: Install SBCL
-      run: choco install sbcl
+    - name: Install SBCL and ExifTool
+      run: choco install sbcl exiftool
 
     - name: Download Quicklisp
       run: Invoke-WebRequest -Uri "https://beta.quicklisp.org/quicklisp.lisp" -OutFile "quicklisp.lisp"

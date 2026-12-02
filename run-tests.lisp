@@ -1,5 +1,5 @@
 (pushnew (uiop/os:getcwd) quicklisp:*local-project-directories* :test #'equalp)
-(ql:quickload '("alexandria" "clingon" "fiveam"))
+(ql:quickload '("alexandria" "ieee-floats" "clingon" "fiveam"))
 (asdf:load-system "m3f/tests")
 (defvar success (fiveam:run-all-tests))
 #+CCL (quit (if success 0 1))

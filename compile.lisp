@@ -1,6 +1,6 @@
 #+CCL (require 'asdf)
 (pushnew (uiop/os:getcwd) quicklisp:*local-project-directories* :test #'equalp)
-(ql:quickload '("asdf" "alexandria" "clingon"))
+(ql:quickload '("asdf" "alexandria" "ieee-floats" "clingon"))
 
 #-ECL (asdf:make "m3f/executable")
 

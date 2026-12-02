@@ -2,4 +2,6 @@
 (ql:quickload '("alexandria" "clingon" "fiveam"))
 (asdf:load-system "m3f/tests")
 (defvar success (fiveam:run-all-tests))
-(quit :unix-status (if success 0 1))
+#+CCL (quit (if success 0 1))
+#+SBCL (quit :unix-status (if success 0 1))
+#-(or CCL SBCL) (quit)

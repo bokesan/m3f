@@ -159,7 +159,7 @@ Signal an error if that directory does not exist."
    (clingon:make-option
     :flag
     :long-name "layout"
-    :key :map
+    :key :map-p
     :description "show file layout map")
    (clingon:make-option
     :flag

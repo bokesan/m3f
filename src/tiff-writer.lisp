@@ -204,10 +204,13 @@
 (declaim (ftype (function (writer (unsigned-byte 32))) resolve-forward-ref))
 
 (defun resolve-forward-ref (writer ref)
+  "Resolve forward ref and return the current position."
   (unless (member ref (writer-holes writer) :key #'hole-addr)
     (error "hole not found ~S" ref))
   (setf (writer-holes writer) (delete ref (writer-holes writer) :key #'hole-addr))
-  (set-u32 writer ref (writer-current-pos writer)))
+  (let ((pos (writer-current-pos writer)))
+    (set-u32 writer ref pos)
+    pos))
 
 
 (declaim (ftype (function (writer (or null real))) write-rational write-srational))
@@ -291,22 +294,32 @@
 	(if link
 	    (write-forward-ref writer (format nil "~A next IFD link" (ifd-name ifd)))
 	    (progn (write-u32 writer 0) nil))
-      ;; write offline values, excludings IFDs
+      ;; write offline values, excludings IFD entries with just one IFD
+      (loop for e across (ifd-entries ifd) and i from 0 do
+	    (let ((ref (aref value-refs i))
+		  (num-ifds (length (ifd-entry-ifds e))))
+	      (when (and ref (/= num-ifds 1))
+		(when (= (ifd-entry-tag e) +strip-offsets+)
+		  (setf (gethash ifd image-refs) (record-forward-ref writer 0 "strip offsets 2")))
+		(if (zerop num-ifds)
+		    (write-ifd-entry-values writer e ref)
+		    (setf (aref value-refs i)
+			  (write-ifd-entry-offsets writer e ref))))))
       (map nil
 	   #'(lambda (e ref)
-	       (when (and ref (zerop (length (ifd-entry-ifds e))))
-		 (when (= (ifd-entry-tag e) +strip-offsets+)
-		   (setf (gethash ifd image-refs) (record-forward-ref writer 0 "strip offsets 2")))
-		 (write-ifd-entry-values writer e ref)))
-	   (ifd-entries ifd)
-	   value-refs)
-      (map nil
-	   #'(lambda (e ref)
-	       (when (and ref (plusp (length (ifd-entry-ifds e))))
-		 ;; TODO: support writing multiple IFDs
-		 (writer-align-2 writer)
-		 (resolve-forward-ref writer ref)
-		 (write-ifd-entry-ifd-value writer e image-refs)))
+	       (when ref
+		 (let ((n (length (ifd-entry-ifds e))))
+		   (cond ((= n 1)
+			  (writer-align-2 writer)
+			  (resolve-forward-ref writer ref)
+			  (write-ifd-entry-ifd-value writer (elt (ifd-entry-ifds e) 0) image-refs))
+			 ((> n 1)
+			  (loop for ifd across (ifd-entry-ifds e)
+				and offs from 0 by 4
+				do
+				(writer-align-2 writer)
+				(resolve-forward-ref writer (+ ref offs))
+				(write-ifd-entry-ifd-value writer ifd image-refs)))))))
 	   (ifd-entries ifd)
 	   value-refs))))
 
@@ -371,57 +384,68 @@ Otherwise, returns nil."
       )))
 
 
-(defun write-ifd-entry-ifd-value (writer entry image-refs)
+(defun write-ifd-entry-ifd-value (writer ifd image-refs)
   "Write an IFD as value of an IFD entry."
   (declare (type writer writer)
-	   (type ifd-entry entry))
-  (let ((ifds (ifd-entry-ifds entry)))
-    (unless (= (length ifds) 1)
-      (error "can't handle multiple IFDs in entry ~S" entry))
-    (write-ifd writer (aref ifds 0) image-refs)))
+	   (type ifd ifd))
+  (write-ifd writer ifd image-refs))
 
 
 (defun write-ifd-entry-values (writer entry ref)
+  "Write values. Return the start position."
   (declare (type ifd-entry entry))
   (writer-align-2 writer)
-  (resolve-forward-ref writer ref)
-  (let ((values (ifd-entry-values entry)))
-    (ecase (ifd-entry-type entry)
-      ((#.+BYTE+ #.+UNDEFINED+)
-       (write-bytes writer values))
-      (#.+SBYTE+
-       (write-sbytes writer values))
-      (#.+ASCII+
-       (cond ((stringp values)
-	      (loop for c across values do
-		    (write-u8 writer (char-code c)))
-	      (write-u8 writer 0))
-	     (t
-	      (loop for str across values do
-		    (loop for c across str do
-			  (write-u8 writer (char-code c)))
-		    (write-u8 writer 0)))))
-      (#.+SHORT+
-       (map nil #'(lambda (w) (write-u16 writer w)) values))
-      (#.+LONG+
-       (if (= (ifd-entry-tag entry) +strip-offsets+)
-	   (dotimes (i (ifd-entry-count entry))
-	     (write-forward-ref writer "strip offsets 3"))
-	   (map nil #'(lambda (w) (write-u32 writer w)) values)))
-      (#.+RATIONAL+
-       (if (vectorp values)
-	   (map nil #'(lambda (r) (write-rational writer r)) values)
-	   (write-rational writer values)))
-      (#.+SSHORT+
-       (map nil #'(lambda (w) (write-s16 writer w)) values))
-      (#.+SLONG+
-       (map nil #'(lambda (w) (write-s32 writer w)) values))
-      (#.+SRATIONAL+
-       (if (vectorp values)
-	   (map nil #'(lambda (r) (write-srational writer r)) values)
-	   (write-srational writer values)))
-      ;; TODO: +FLOAT+ +DOUBLE+
-      )))
+  (prog1
+      (resolve-forward-ref writer ref)
+    (let ((values (ifd-entry-values entry)))
+      (ecase (ifd-entry-type entry)
+	((#.+BYTE+ #.+UNDEFINED+)
+	 (write-bytes writer values))
+	(#.+SBYTE+
+	 (write-sbytes writer values))
+	(#.+ASCII+
+	 (cond ((stringp values)
+		(loop for c across values do
+		      (write-u8 writer (char-code c)))
+		(write-u8 writer 0))
+	       (t
+		(loop for str across values do
+		      (loop for c across str do
+			    (write-u8 writer (char-code c)))
+		      (write-u8 writer 0)))))
+	(#.+SHORT+
+	 (map nil #'(lambda (w) (write-u16 writer w)) values))
+	(#.+LONG+
+	 (if (= (ifd-entry-tag entry) +strip-offsets+)
+	     (dotimes (i (ifd-entry-count entry))
+	       (write-forward-ref writer "strip offsets 3"))
+	     (map nil #'(lambda (w) (write-u32 writer w)) values)))
+	(#.+RATIONAL+
+	 (if (vectorp values)
+	     (map nil #'(lambda (r) (write-rational writer r)) values)
+	     (write-rational writer values)))
+	(#.+SSHORT+
+	 (map nil #'(lambda (w) (write-s16 writer w)) values))
+	(#.+SLONG+
+	 (map nil #'(lambda (w) (write-s32 writer w)) values))
+	(#.+SRATIONAL+
+	 (if (vectorp values)
+	     (map nil #'(lambda (r) (write-srational writer r)) values)
+	     (write-srational writer values)))
+	;; TODO: +FLOAT+ +DOUBLE+
+	))))
+
+(defun write-ifd-entry-offsets (writer entry ref)
+  "Write values. Return the start position."
+  (declare (type ifd-entry entry))
+  (writer-align-2 writer)
+  (prog1
+      (resolve-forward-ref writer ref)
+    (let ((values (ifd-entry-values entry)))
+      (unless (eql (ifd-entry-type entry) +LONG+)
+	(error "unexpected entry type ~S" entry))
+      (dotimes (i (ifd-entry-count entry))
+	(write-forward-ref writer "nested IFD offsets")))))
 
 (defun write-ifd-image (writer ifd ref)
   (when (ifd-image ifd)
@@ -490,6 +514,7 @@ Otherwise, returns nil."
 
 (defparameter *supported-cameras*
   '(("Hasselblad CFV II 50C/907X" "1.5.2")
+    ("Hasselblad CFV II 50C/Electronic Shutter" "1.5.2")
     ("Hasselblad CFV 100C/907X" "4.0.0" "4.1.1" "4.2.0")
     ("Hasselblad CFV 100C/Electronic Shutter" "4.0.0" "4.1.1" "4.2.0")))
 

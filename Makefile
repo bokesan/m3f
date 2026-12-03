@@ -20,7 +20,8 @@ unit-tests:
 
 test: m3f
 	test/test-output.sh
-	test/test-writing.sh
+	test/test-writing.sh test/resources/dark_907x.3FR.xz
+	test/test-writing.sh test/resources/dark50.3FR.xz
 
 clean:
 	$(RM) m3f

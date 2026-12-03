@@ -2,7 +2,9 @@
 
 file=raw$$.3FR
 
-xz -dc test/resources/dark_907x.3FR.xz > $file
+echo "Testing writing lens info into $1 ($file)"
+
+xz -dc "$1" > $file
 
 error() {
     echo "error: $1"

@@ -489,11 +489,11 @@ Otherwise, returns nil."
 	 (make-ifd-entry :tag tag :type type :count 1 :values value))))
 
 
-(defun set-tag-when-empty (ifd tag type value)
+(defun set-tag-when-empty (ifd tag type value &key force)
   (let* ((entries (ifd-entries ifd))
 	 (i (position tag entries :key #'ifd-entry-tag)))
     (if i
-	(when (empty-value-p (aref entries i))
+	(when (or force (empty-value-p (aref entries i)))
 	  (setf (aref entries i)
 		(new-entry tag type value)))
 	(let ((entry (new-entry tag type value)))
@@ -551,12 +551,12 @@ Otherwise, returns nil."
     (when (and lens (not focal-length))
       (setf focal-length (lens-focal-length lens)))
     (when focal-length
-      (set-tag-when-empty exif #x920A +RATIONAL+ focal-length)
-      (set-tag-when-empty exif #xA405 +SHORT+ (round (* focal-length 43/55))))
+      (set-tag-when-empty exif #x920A +RATIONAL+ focal-length :force force)
+      (set-tag-when-empty exif #xA405 +SHORT+ (round (* focal-length 43/55)) :force force))
     (when f-number
-      (set-tag-when-empty exif #x829D +RATIONAL+ f-number))
+      (set-tag-when-empty exif #x829D +RATIONAL+ f-number :force force))
     (when lens
-      (set-tag-when-empty exif #xA434 +ASCII+ (lens-name lens))
+      (set-tag-when-empty exif #xA434 +ASCII+ (lens-name lens) :force force)
       (when (lens-make lens)
 	(set-tag exif #xA433 +ASCII+ (lens-make lens)))
       (when (lens-serial-number lens)

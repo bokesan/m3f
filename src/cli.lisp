@@ -78,6 +78,19 @@ Signal an error if that directory does not exist."
       nil))
 
 
+(defun next-f-number (f-number &optional (series :full))
+  (declare (type rational f-number))
+  (find-if
+   #'(lambda (x) (> x f-number))
+   (ecase series
+     (:full #(5/10 7/10 1 14/10 2 28/10 4 56/10 8 11 16 22 32 45 64 90 128 180 256))
+     (:half #(7/10 8/10 1 12/10 14/10 17/10 2 24/10 28/10 33/10 4 48/10 56/10 67/10
+	      8 95/10 11 13 16 19 22 27 32 38 45 54 64 76 90 107 128))
+     (:third #(7/10 8/10 9/10 1 11/10 12/10 14/10 16/10 18/10 2 22/10 25/10
+	       28/10 32/10 35/10 4 45/10 5 56/10 63/10 71/10 8 9 10 11 13 14
+	       16 18 20 22 25 29 32 36 40 45 51 57 64 72 80 90)))))
+
+
 (defmacro with-options ((cmd options &optional arguments) &body body)
   (let ((binds (mapcar #'(lambda (sym)
 			   `(,sym (clingon:getopt ,cmd ,(intern (symbol-name sym) "KEYWORD"))))
@@ -91,7 +104,7 @@ Signal an error if that directory does not exist."
   (with-options (cmd
 		 (map-p detail unknown no-volatile privacy decode-words x-mode
 		  f-number focal-length lens output-dir force verbose max-bytes
-		  config-file show-config)
+		  aperture-series config-file show-config)
 		 files)
     (when show-config
       (show-config verbose))
@@ -134,7 +147,9 @@ Signal an error if that directory does not exist."
 					    :words decode-words))
 			   (when map-p
 			     (report:layout tiff)))))
-	      (end-of-file () (format t "error in ~S: end of file encountered, malformed tiff?~%" f))))))))
+	      (end-of-file () (format t "error in ~S: end of file encountered, malformed tiff?~%" f)))
+	    (when aperture-series
+	      (setf f-number (next-f-number f-number aperture-series))))))))
 
 (defun top-level/options ()
   "Creates and returns the options for the top-level command"
@@ -153,6 +168,10 @@ Signal an error if that directory does not exist."
    (clingon:make-option
     :rational :long-name "fnumber" :description "set the F-number"
     :key :f-number)
+   (clingon:make-option
+    :enum :long-name "aperture-series" :key :aperture-series
+    :description "advance f-number to the next aperture stop after each image"
+    :items '(("full" . :full) ("half" . :half) ("third" . :third)))
    (clingon:make-option
     :rational :long-name "focallength" :description "set the focal length"
     :key :focal-length)

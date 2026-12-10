@@ -24,13 +24,19 @@
 	 t))))
 
 
-(declaim (ftype (function ((signed-byte 33) (signed-byte 33)) (or null real)) apex-value))
-(defun apex-value (n d)
-  "Return the APEX value of the rational N/D (signed or unsigned).
+(declaim (ftype (function ((unsigned-byte 16) (signed-byte 33) (signed-byte 33)) (or null real))
+		apex-value))
+(defun apex-value (tag n d)
+  "Convert the APEX value N/D of TAG to a conventional value:
+the exposure time in seconds for ShutterSpeedValue (t = 2^-Tv),
+the f-number for ApertureValue and MaxApertureValue (N = 2^(Av/2)).
 Returns NIL if N/D is undefined or implausibly large."
   (if (or (zerop d) (> (abs (/ n d)) 128))
       nil
-      (expt 2 (/ (/ n d) 2))))
+      (let ((v (/ n d)))
+	(case tag
+	  (#x9201 (expt 2 (- v)))
+	  (t (expt 2 (/ v 2)))))))
 
 (declaim (ftype (function ((unsigned-byte 16)) boolean) apex-tag-p))
 (defun apex-tag-p (tag)

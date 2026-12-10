@@ -20,7 +20,7 @@ tab in Phocus shows. For example:
 
 ```
 $ m3f test/resources/raw1.3FR
-        Device: CFV 100C/907X
+        Device: CFV 100C/907X, firmware 3.2.0
        Created: 2025:01:16 15:46:52
     Dimensions: 8742x11656, crop mode 65:24 (XPan): 4302x11656
           Lens: XCD 28P, serial number: 8QHI15094 (year: 2024)
@@ -59,7 +59,7 @@ a technical camera.
 
 Setting the focal length and aperture:
 
-    $ m3f --focallength=135 -fnumber=5.6 B0001234.3FR
+    $ m3f --focallength=135 --fnumber=5.6 B0001234.3FR
 
 You can also set the lens name and serial number.
 To use this feature, you need to prepare
@@ -97,7 +97,7 @@ the configuration directory. `m3f` will read all files with one of the extension
 
 Setting the lens and aperture:
 
-    $ m3f --lens=thewonder -fnumber=6.7 B0002345.3FR
+    $ m3f --lens=thewonder --fnumber=6.7 B0002345.3FR
 
 The name you use with the `--lens` option is matched against the names you
 gave in the `tag` field of that lens. Matching ignores case.
@@ -105,4 +105,4 @@ gave in the `tag` field of that lens. Matching ignores case.
 For prime lenses, the focal length from the lens data will be used, so
 you don't need to specify it. For zoom lenses, include the focal length:
 
-    $ m3f --lens=12-800 -fnumber=29 -focallength=50 B0003456.3FR
+    $ m3f --lens=12-800 --fnumber=29 --focallength=50 B0003456.3FR

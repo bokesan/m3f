@@ -65,3 +65,10 @@ GPS Coordinate: ?
 			      (push (format nil "byte ~D = ~D: ~A" pos value e) failures))))))
 	  (delete-file path))
 	(is (null failures) "summary failed for corrupted files:~%~{  ~A~%~}" failures)))
+
+(test format-exposure-time
+      (is (eql 1/160 (report::format-exposure-time 1/160)))
+      (is (string= "1/160" (report::format-exposure-time 0.00625)))
+      (is (string= "1/159" (report::format-exposure-time 0.0063)))
+      (is (string= "2.0" (report::format-exposure-time 2.0)))
+      (is (string= "" (report::format-exposure-time nil))))

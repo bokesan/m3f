@@ -23,6 +23,16 @@ That is the form of Hasselblad's camera and lens info blocks."
 (defun integer-or-nil (v)
   (if (integerp v) v nil))
 
+(defun format-exposure-time (v)
+  "Format an exposure time in seconds. Rationals (from ExposureTime) are
+shown as they are, e.g. 1/160. Floats (computed from the APEX
+ShutterSpeedValue) are rounded to the form 1/N for short exposures."
+  (cond ((null v) "")
+	((not (realp v)) v)
+	((rationalp v) v)
+	((< 0 v 1) (format nil "1/~D" (round (/ v))))
+	(t (format nil "~,1F" v))))
+
 (defun summary (tiff &key (stream t) privacy)
   "Show metadata summary as in Phocus \"Capture Info\" tab."
   (labels ((label (s) (format stream "~14@A: " s))
@@ -85,7 +95,7 @@ That is the form of Hasselblad's camera and lens info blocks."
       (val "HTS" "?") ; TODO
       (tags "ISO" #x8827)
       (label "Shutter")
-      (let ((shutter (tag-value tiff #x829A #x9201 #x0063))
+      (let ((shutter (format-exposure-time (tag-value tiff #x829A #x9201 #x0063)))
 	    (mode (tag-value tiff #x004A)))
 	(case mode
 	  ((nil 0) (format stream "~A~%" shutter))

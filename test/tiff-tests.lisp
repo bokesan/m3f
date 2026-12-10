@@ -68,3 +68,16 @@
 	    (is (= 99 (ifd-entry-type (elt entries 0))))
 	    (is (equalp #(1 2 3 4) (ifd-entry-values (elt entries 0))))
 	    (is (eq :EOF (ifd-entry-values (elt entries 1))))))))
+
+(test apex-values
+      ;; ShutterSpeedValue: t = 2^-Tv
+      (is (eql 1/128 (tiff::apex-value #x9201 7 1)))
+      (is (eql 2 (tiff::apex-value #x9201 -1 1)))
+      (is (= 160 (round (/ (tiff::apex-value #x9201 732193 100000)))))
+      ;; ApertureValue / MaxApertureValue: N = 2^(Av/2)
+      (is (eql 4 (tiff::apex-value #x9202 4 1)))
+      (is (eql 8 (tiff::apex-value #x9205 6 1)))
+      (is (< 5.65 (tiff::apex-value #x9202 5 1) 5.66))
+      ;; undefined or absurd values
+      (is (null (tiff::apex-value #x9201 1 0)))
+      (is (null (tiff::apex-value #x9202 #x7FFFFFFF 1))))

@@ -8,7 +8,8 @@
 	   :binary-buffer-length
 	   :with-binary-buffer
 	   :get-u8 :get-s8 :get-u16 :get-s16 :get-u32 :get-s32 :get-bytes
-	   :get-float :get-double))
+	   :get-float :get-double
+	   :check-range))
 
 (in-package :binary-buffer)
 
@@ -28,7 +29,20 @@
   (make-binary-buffer
    :stream stream
    :chunk-size (or chunk-size 65536)
-   :chunks (make-array 10 :adjustable t :fill-pointer 0)))
+   :chunks (make-array 10 :adjustable t :fill-pointer 0)
+   ;; Known up front for file streams; otherwise set when EOF is reached.
+   :length (ignore-errors (file-length stream))))
+
+(defun signal-eof (bs)
+  (error 'end-of-file :stream (binary-buffer-stream bs)))
+
+(declaim (inline check-range))
+(defun check-range (bs offs n)
+  "Signal END-OF-FILE if the N bytes at OFFS extend beyond the end of the data,
+as far as is known."
+  (let ((len (binary-buffer-length bs)))
+    (when (and len (> (+ offs n) len))
+      (signal-eof bs))))
 
 (defun close (bs)
   (cl:close (binary-buffer-stream bs)))
@@ -55,8 +69,9 @@
 	 (chunk-size (binary-buffer-chunk-size bs))
 	 (len (length chunks)))
     (unless (< i len)
-      (when (binary-buffer-length bs)
-	(error (make-condition 'end-of-file :stream (binary-buffer-stream bs))))
+      (let ((total (binary-buffer-length bs)))
+	(when (and total (>= (* i chunk-size) total))
+	  (signal-eof bs)))
       (do ((k len (+ k 1)))
 	  ((> k i))
 	(let* ((chunk (make-array chunk-size :element-type '(unsigned-byte 8)))
@@ -65,11 +80,14 @@
 	    (vector-push-extend
 	     (if (= bytes-read chunk-size)
 		 chunk
-		 (adjust-array chunk bytes-read))
+		 (subseq chunk 0 bytes-read))
 	     chunks))
 	  (when (< bytes-read chunk-size)
-	    (setf (binary-buffer-length bs) (+ (* k chunk-size) bytes-read))))))
-    (aref chunks i)))
+	    (setf (binary-buffer-length bs) (+ (* k chunk-size) bytes-read))
+	    (return)))))
+    (if (< i (length chunks))
+	(aref chunks i)
+	(signal-eof bs))))
 
 (declaim
   (ftype (function (binary-buffer array-index) (unsigned-byte 8)) get-u8)
@@ -89,14 +107,15 @@
       (index bs offs)
     (let ((chunk (get-chunk bs ci)))
       (when (>= co (length chunk))
-	(error (make-condition 'end-of-file :stream (binary-buffer-stream bs))))
+	(signal-eof bs))
       (aref chunk co))))
 
 (defun get-u16 (bs offs)
   (declare (optimize speed))
   (multiple-value-bind (ci co)
       (index bs offs)
-    (let* ((chunk1 (get-chunk bs ci))
+    ;; get-chunk sets the length if it reaches EOF, so check afterwards
+    (let* ((chunk1 (prog1 (get-chunk bs ci) (check-range bs offs 2)))
 	   (b0 (aref chunk1 co))
 	   (b1 (if (< (+ co 1) (length chunk1))
 		   (aref chunk1 (+ co 1))
@@ -109,7 +128,8 @@
   (declare (optimize speed))
   (multiple-value-bind (ci co)
       (index bs offs)
-    (let* ((chunk1 (get-chunk bs ci))
+    ;; get-chunk sets the length if it reaches EOF, so check afterwards
+    (let* ((chunk1 (prog1 (get-chunk bs ci) (check-range bs offs 4)))
 	   (len (length chunk1))
 	   (b0 (aref chunk1 co))
 	   (chunk2 (if (< (+ co 3) len) chunk1 (get-chunk bs (+ ci 1))))
@@ -134,6 +154,7 @@
 
 
 (defun get-bytes (bs offset len)
+  (check-range bs offset len)
   (let ((result (make-array len :element-type '(unsigned-byte 8))))
     (multiple-value-bind (ci co)
 	(index bs offset)

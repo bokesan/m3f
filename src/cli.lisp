@@ -100,6 +100,15 @@ Signal an error if that directory does not exist."
     `(let ,binds ,@body)))
 
 
+(defun report-file-error (file message)
+  "Report an error processing FILE, after flushing pending normal output."
+  (fresh-line *standard-output*)
+  (finish-output *standard-output*)
+  (let ((*print-pretty* nil)
+	(*print-length* 10))
+    (format *error-output* "m3f: ~A: ~A~%" file message))
+  (finish-output *error-output*))
+
 (defun top-level/handler (cmd)
   (with-options (cmd
 		 (map-p detail unknown no-volatile privacy decode-words x-mode
@@ -115,48 +124,60 @@ Signal an error if that directory does not exist."
 			  (config:read-config-file config-file)
 			  (config:load-config)))
 	      (lensinfo nil)
+	      (failed nil)
 	      (output-dir (ensure-directory output-dir)))
 	  (when (and aperture-series (not f-number))
 	    (error "--aperture-series requires --fnumber"))
 	  (when lens
 	    (setf lensinfo (gethash lens (lenses:from-config config)))
 	    (unless lensinfo
-	      (error "lens not found: ~S" lens)))
+	      (error "lens not found: ~S" lens))
+	    (unless focal-length
+	      (setf focal-length (lenses:default-focal-length lensinfo))))
 	  (dolist (f files)
-	    (when (and (cdr files) (not (or x-mode f-number lens)))
-	      (format t "======== ~A~%" f))
-	    (handler-case
-		(let ((tiff (tiff:read-tiff f)))
-		  (cond (x-mode
-			 (when verbose
-			   (format t "~A:~%" f))
-			 (report:experimental tiff x-mode))
-			((or f-number focal-length lens)
-			 (tiff:write-metadata f :f-number f-number :lens lensinfo
-					      :focal-length focal-length
-					      :output-dir output-dir
-					      :force force))
-			((not (or detail unknown map-p))
-			 (report:summary tiff :privacy privacy))
-			(t (when (or detail unknown)
-			     (report:detail tiff
-					    :filter (cond ((and unknown privacy) :sensitive)
-							  ((and unknown no-volatile) :diff)
-							  (unknown :all)
-							  (privacy :known-sensitive)
-							  (no-volatile :known-diff)
-							  (t :known))
-					    :max-bytes max-bytes
-					    :words decode-words))
-			   (when map-p
-			     (report:layout tiff)))))
-	      (end-of-file () (format t "error in ~S: end of file encountered, malformed tiff?~%" f)))
+	    (let ((write-p (and (not x-mode) (or f-number focal-length lens))))
+	      (when (and (cdr files) (not x-mode) (not write-p))
+		(format t "======== ~A~%" f))
+	      (handler-case
+		  (if write-p
+		      (tiff:write-metadata f :f-number f-number :lens lensinfo
+					     :focal-length focal-length
+					     :output-dir output-dir
+					     :force force)
+		      (let ((tiff (tiff:read-tiff f)))
+			(cond (x-mode
+			       (when verbose
+				 (format t "~A:~%" f))
+			       (report:experimental tiff x-mode))
+			      ((not (or detail unknown map-p))
+			       (report:summary tiff :privacy privacy))
+			      (t
+			       (when (or detail unknown)
+				 (report:detail tiff
+						:filter (cond ((and unknown privacy) :sensitive)
+							      ((and unknown no-volatile) :diff)
+							      (unknown :all)
+							      (privacy :known-sensitive)
+							      (no-volatile :known-diff)
+							      (t :known))
+						:max-bytes max-bytes
+						:words decode-words))
+			       (when map-p
+				 (report:layout tiff))))))
+		(end-of-file ()
+		  (report-file-error f "unexpected end of file (truncated or malformed file?)")
+		  (setf failed t))
+		(error (e)
+		  (report-file-error f e)
+		  (setf failed t))))
 	    (when aperture-series
 	      (let ((next (next-f-number f-number aperture-series)))
 		(unless (or next (null (cdr (member f files))))
 		  (error "aperture series exhausted: no stop after f/~F for ~A" f-number
 			 (cadr (member f files))))
-		(setf f-number next))))))))
+		(setf f-number next))))
+	  (when failed
+	    (uiop:quit 1))))))
 
 (defun top-level/options ()
   "Creates and returns the options for the top-level command"

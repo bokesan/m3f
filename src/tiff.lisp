@@ -30,7 +30,8 @@
 
 (defstruct ifd-entry
   (tag 0 :type (unsigned-byte 16) :read-only t)
-  (type 0 :type (integer 1 12) :read-only t)
+  ;; Usually 1-12, but files may contain other types. Their values are kept as raw bytes.
+  (type 0 :type (unsigned-byte 16) :read-only t)
   (count 0 :type (unsigned-byte 32) :read-only t)
   ;; If count = 1, values is the single value. Otherwise, it's a vector of the values.
   ;; The exception is type ASCII, which may have a single string even with count > 1.
@@ -196,7 +197,6 @@
 
 ;; A few important tags
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defconstant +image-length+ 257)
   (defconstant +strip-offsets+ 273)
   (defconstant +rows-per-strip+ 278)
   (defconstant +strip-byte-counts+ 279))
@@ -219,6 +219,10 @@
     ((#.+RATIONAL+ #.+SRATIONAL+ #.+DOUBLE+) 8)
     (t (error "unknown type: ~S" type))))
 
+(declaim (inline known-type-p))
+(defun known-type-p (type)
+  (<= +BYTE+ type +DOUBLE+))
+
 (declaim (inline ifd-value-inline-p))
 (defun ifd-value-inline-p (type count)
   (<= (* count (tiff-type-size type)) 4))
@@ -240,6 +244,8 @@
 (defun get-values (raw tag type count addr)
   (let ((addr (if (ifd-value-inline-p type count) addr (get-u32 raw addr))))
     (declare (optimize speed))
+    ;; Avoid allocating huge arrays for bogus counts.
+    (check-range raw addr (* count (tiff-type-size type)))
     (case count
       (0 nil)
       (1 (case type
@@ -317,6 +323,12 @@
  (ftype (function (binary-buffer tiff cons (unsigned-byte 32)) (values ifd (unsigned-byte 32))) parse-ifd)
  (ftype (function (cons) cons) next-ifd-name))
 
+(defvar *visited-ifds* nil
+  "Hash table of IFD addresses already read, to detect loops.")
+
+(defun warn-tiff (control &rest args)
+  (format *error-output* "warning: ~?~%" control args))
+
 (defun next-ifd-name (name)
   (cons (car name) (1+ (cdr name))))
 
@@ -337,7 +349,8 @@
       (note-region info 0 2 "BOM")
       (note-region info 2 2 "Magic")
       (note-region info 4 4 "First IFD address")
-      (setf (tiff-ifds info) (read-ifds bytes info "IFD" (get-u32 bytes 4)))
+      (let ((*visited-ifds* (make-hash-table)))
+	(setf (tiff-ifds info) (read-ifds bytes info "IFD" (get-u32 bytes 4))))
       (setf (tiff-regions info) (sort (coerce (tiff-regions info) 'vector) #'region-precedes-p))
       info)))
 
@@ -347,16 +360,19 @@
 		read-ifds))
 
 (defun read-ifds (buf tiff ifd-type addr)
-  "Read IFDs, returning a vector."
-  (labels ((next-ifd (ifd-num addr)
-	     (handler-case
-		 (multiple-value-bind (ifd next-addr)
-		     (parse-ifd buf tiff (cons ifd-type ifd-num) addr)
-		   (cons ifd (if (zerop next-addr)
-				 nil
-				 (next-ifd (+ ifd-num 1) next-addr))))
-	       (end-of-file () (format t "warning: EOF while reading ~A~D at 0x~8,'0X~%" ifd-type ifd-num addr)))))
-    (coerce (next-ifd 0 addr) 'vector)))
+  "Read a chain of IFDs starting at ADDR, returning a vector."
+  (let ((ifds '()))
+    (do ((ifd-num 0 (+ ifd-num 1)))
+	((zerop addr))
+      (handler-case
+	  (multiple-value-bind (ifd next-addr)
+	      (parse-ifd buf tiff (cons ifd-type ifd-num) addr)
+	    (push ifd ifds)
+	    (setf addr next-addr))
+	(end-of-file ()
+	  (warn-tiff "EOF while reading ~A~D at 0x~8,'0X" ifd-type ifd-num addr)
+	  (return))))
+    (coerce (nreverse ifds) 'vector)))
 
 (declaim (ftype (function (binary-buffer (or null vector) (or null vector))
 			  (or null (simple-array (unsigned-byte 8) (*))))
@@ -364,6 +380,9 @@
 
 (defun read-image (buf strip-offsets strip-byte-counts)
   (when strip-offsets
+    (loop for strip across strip-offsets
+	  and count across strip-byte-counts
+	  do (check-range buf strip count))
     (let* ((len (reduce #'+ strip-byte-counts))
 	   (img (make-array len :element-type '(unsigned-byte 8))))
       (loop for strip across strip-offsets
@@ -373,31 +392,47 @@
 	    (setf (subseq img offs (+ offs count)) (get-bytes buf strip count)))
       img)))
 
-(declaim (ftype (function (binary-buffer tiff string (unsigned-byte 32) (integer 1 100))
+(declaim (ftype (function (binary-buffer tiff string (unsigned-byte 32) (unsigned-byte 32))
 			  (vector ifd))
 		read-sub-ifds))
 
 (defun read-sub-ifds (buf tiff name voffs count)
   (let ((xoffs (get-u32 buf voffs)))
-    (if (= count 1)
-	(read-ifds buf tiff name xoffs)
-	(let ((ifds (make-array count :element-type 'ifd)))
-	  (dotimes (i count)
-	    (let ((addr (get-u32 buf (+ xoffs (* 4 i)))))
-	      (handler-case
-		  (multiple-value-bind (ifd next-addr)
-		      (parse-ifd buf tiff (cons name i) addr)
-		    (unless (zerop next-addr)
-		      (error "SubIFD with count ~S chained" count))
-		    (setf (aref ifds i) ifd))
-		(end-of-file () (format t "warning: EOF while reading ~A~D at 0x~8,'0X~%" name i addr)))))
-	  ifds))))
+    (cond ((zerop count) (vector))
+	  ((= count 1) (read-ifds buf tiff name xoffs))
+	  (t
+	   (check-range buf xoffs (* 4 count))
+	   (let ((ifds '()))
+	     (dotimes (i count)
+	       (let ((addr (get-u32 buf (+ xoffs (* 4 i)))))
+		 (handler-case
+		     (multiple-value-bind (ifd next-addr)
+			 (parse-ifd buf tiff (cons name i) addr)
+		       (unless (zerop next-addr)
+			 (error "SubIFD with count ~S chained" count))
+		       (push ifd ifds))
+		   (end-of-file ()
+		     (warn-tiff "EOF while reading ~A~D at 0x~8,'0X" name i addr)))))
+	     (coerce (nreverse ifds) 'vector))))))
+
+(defun u32-vector (values what)
+  "Coerce the values of a StripOffsets or StripByteCounts entry to a vector."
+  (let ((v (cond ((null values) (vector))
+		 ((vectorp values) values)
+		 (t (vector values)))))
+    (unless (every #'(lambda (x) (typep x '(unsigned-byte 32))) v)
+      (error "invalid ~A: ~S" what values))
+    (coerce v '(simple-array (unsigned-byte 32) (*)))))
 
 (defun parse-ifd (buf raw name offs)
   "Parse IFD. Returns two values: the IFD and the address of the next IFD."
+  (when (gethash offs *visited-ifds*)
+    (error "invalid TIFF: ~A~A at 0x~8,'0X was already read (IFD loop)" (car name) (cdr name) offs))
+  (setf (gethash offs *visited-ifds*) t)
   (let* ((num-entries (get-u16 buf offs))
-	 (entries (make-array num-entries :element-type 'ifd-entry))
-	 (image-length 0)
+	 (entries (progn
+		    (check-range buf offs (+ 2 (* num-entries 12) 4))
+		    (make-array num-entries :element-type 'ifd-entry)))
 	 (strip-offsets nil)
 	 (strip-byte-counts nil))
     (note-region raw offs (+ 2 (* num-entries 12) 4)
@@ -407,46 +442,35 @@
       (let* ((tag (get-u16 buf (+ offs (* i 12) 2)))
 	     (type (get-u16 buf (+ offs (* i 12) 4)))
 	     (count (get-u32 buf (+ offs (* i 12) 6)))
-	     (entry (make-ifd-entry :tag tag :type type :count count))
-	     (voffs (+ offs (* i 12) 10)))
-	(case tag
-	  (#.+image-length+
-	   (unless (= count 1)
-	     (error "ImageLength should have count 1, but has ~S" count))
-	   (unless (zerop image-length)
-	     (error "Multiple ImageLength tags encountered"))
-	   (setq image-length (get-u32 buf voffs)))
-	  (#.+strip-offsets+
-	   (setq strip-offsets (make-array count :element-type '(unsigned-byte 32)))
-	   (if (= count 1)
-	       (setf (aref strip-offsets 0) (get-u32 buf voffs))
-	       (let ((offs (get-u32 buf voffs)))
-		 (dotimes (i count)
-		   (setf (aref strip-offsets i) (get-u32 buf (+ offs (* 4 i))))))))
-	  (#.+strip-byte-counts+
-	   (setq strip-byte-counts (make-array count :element-type '(unsigned-byte 32)))
-	   (if (= count 1)
-	       (setf (aref strip-byte-counts 0) (get-u32 buf voffs))
-	       (let ((offs (get-u32 buf voffs)))
-		 (dotimes (i count)
-		   (setf (aref strip-byte-counts i) (get-u32 buf (+ offs (* 4 i))))))))
-	  (#x014A
-	   (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "SubIFD" voffs count)))
-	  (#x8769
-	   (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "ExifIFD" voffs count)))
-	  (#xA005
-	   (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "InteropIFD" voffs count)))
-	  (#x927c
-	   (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "MakerNote" voffs 1))))
-	(unless (ifd-value-inline-p type count)
-	  (note-region raw (get-u32 buf voffs) (* count (tiff-type-size type))
-		       (format nil "~a~a entry ~d: ~d ~A values" (car name) (cdr name) i count (tiff-type-name type))))
-	(setf (ifd-entry-values entry)
-	      (handler-case (get-values buf tag type count voffs)
-					(end-of-file ()
-					  (format t "warning: EOF while reading values of ~a~a entry ~a~%"
-						  (car name) (cdr name) i)
-					  :EOF)))
+	     (voffs (+ offs (* i 12) 10))
+	     (values
+	       (cond ((not (known-type-p type))
+		      (warn-tiff "unknown type ~D in ~a~a entry ~a" type (car name) (cdr name) i)
+		      (get-bytes buf voffs 4))
+		     (t
+		      (unless (ifd-value-inline-p type count)
+			(note-region raw (get-u32 buf voffs) (* count (tiff-type-size type))
+				     (format nil "~a~a entry ~d: ~d ~A values"
+					     (car name) (cdr name) i count (tiff-type-name type))))
+		      (handler-case (get-values buf tag type count voffs)
+			(end-of-file ()
+			  (warn-tiff "EOF while reading values of ~a~a entry ~a" (car name) (cdr name) i)
+			  :EOF)))))
+	     (entry (make-ifd-entry :tag tag :type type :count count :values values)))
+	(when (and (known-type-p type) (not (eq values :EOF)))
+	  (case tag
+	    (#.+strip-offsets+
+	     (setq strip-offsets (u32-vector values "StripOffsets")))
+	    (#.+strip-byte-counts+
+	     (setq strip-byte-counts (u32-vector values "StripByteCounts")))
+	    (#x014A
+	     (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "SubIFD" voffs count)))
+	    (#x8769
+	     (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "ExifIFD" voffs count)))
+	    (#xA005
+	     (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "InteropIFD" voffs count)))
+	    (#x927c
+	     (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "MakerNote" voffs 1)))))
 	(setf (aref entries i) entry)))
     (unless (= (length strip-offsets) (length strip-byte-counts))
       (error "StripOffsets / StripByteCounts mismatch: ~S ~S" (length strip-offsets) (length strip-byte-counts)))
@@ -458,7 +482,7 @@
       (values (make-ifd :name (format nil "~A~A" (car name) (cdr name))
 			:address offs
 			:entries entries
-			:original-image-offset (if strip-offsets (aref strip-offsets 0) nil)
+			:original-image-offset (if (plusp (length strip-offsets)) (aref strip-offsets 0) nil)
 			:image image)
 	      next))))
 

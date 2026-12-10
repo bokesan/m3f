@@ -9,7 +9,8 @@
 	   :lens-max-aperture-at-min-focal-length
 	   :lens-max-aperture-at-max-focal-length
 	   :lens-name :lens-make
-	   :lens-serial-number))
+	   :lens-serial-number
+	   :default-focal-length))
 
 (in-package :lenses)
 
@@ -30,6 +31,15 @@
 (defun lens-max-aperture (lens)
   (values (lens-max-aperture-at-min-focal-length lens)
 	  (lens-max-aperture-at-max-focal-length lens)))
+
+(defun default-focal-length (lens)
+  "The focal length to use for LENS when none is given explicitly.
+Returns NIL if the focal length of LENS is unknown, and signals an error for zoom lenses."
+  (multiple-value-bind (min max) (lens-focal-length lens)
+    (cond ((/= min max)
+	   (error "~A is a zoom lens. Use --focallength to set the focal length." (lens-name lens)))
+	  ((plusp min) min)
+	  (t nil))))
 
 (defun parse-range (lens-name key value)
   "Parse \"x\" or \"x - y\" for field KEY. Returns two rationals,

@@ -1,6 +1,6 @@
 # m3f ![Continuous Integration](https://github.com/bokesan/m3f/actions/workflows/ci.yml/badge.svg)
 
-List metadata of Hasselblad raw files.
+List or modify metadata of Hasselblad raw files.
 
 ## Install / Build
 

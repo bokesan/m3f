@@ -31,36 +31,51 @@
   (values (lens-max-aperture-at-min-focal-length lens)
 	  (lens-max-aperture-at-max-focal-length lens)))
 
+(defun parse-range (lens-name key value)
+  "Parse \"x\" or \"x - y\" for field KEY. Returns two rationals,
+both 0 if VALUE is NIL or empty."
+  (flet ((bad ()
+	   (error "lens ~S: invalid ~A: ~S" lens-name key value)))
+    (if (or (null value) (string= value ""))
+	(values 0 0)
+	(let ((parts (mapcar #'(lambda (p) (or (parse-as-rational p) (bad)))
+			     (split-and-trim "-" value))))
+	  (case (length parts)
+	    (1 (values (first parts) (first parts)))
+	    (2 (if (<= (first parts) (second parts))
+		   (values (first parts) (second parts))
+		   (bad)))
+	    (t (bad)))))))
+
 (defun from-config (config)
+  "Build a hash table tag -> lens from the [lens] sections of CONFIG.
+Signals an error for lenses without name or tag, invalid numbers, or duplicate tags."
   (declare (type hash-table config))
-  (let ((data (gethash "lens" config))
-	(lenses (make-hash-table :test #'equalp)))
-    (loop for alist in data
-	  do
-	  (labels ((get-field (key)
-		     (declare (type string key))
-		     (cdr (assoc key alist :test #'equalp)))
-		   (first-value (list)
-		     (if list
-			 (parse-as-rational (car list))
-			 0))
-		   (second-value (list)
-		     (if (null (cdr list))
-			 (first-value list)
-			 (parse-as-rational (cadr list)))))
-	    (let ((tags (split-and-trim "," (get-field "tag")))
-		  (name (get-field "name"))
-		  (make (get-field "make"))
-		  (snr (get-field "serial number"))
-		  (fl (split-and-trim "-" (get-field "focal length")))
-		  (ap (split-and-trim "-" (get-field "max aperture"))))
-	      (let ((lens (make-lens :name name
-				     :make make
-				     :serial-number snr
-				     :min-focal-length (first-value fl)
-				     :max-focal-length (second-value fl)
-				     :max-aperture-at-min-focal-length (first-value ap)
-				     :max-aperture-at-max-focal-length (second-value ap))))
-		(loop for tag in tags
-		      do (setf (gethash tag lenses) lens))))))
-    lenses))
+  (let ((lenses (make-hash-table :test #'equalp)))
+    (dolist (alist (reverse (gethash "lens" config)) lenses)
+      (flet ((get-field (key)
+	       (let ((v (cdr (assoc key alist :test #'equalp))))
+		 (if (equal v "") nil v))))
+	(let ((name (get-field "name"))
+	      (tag-field (get-field "tag")))
+	  (unless name
+	    (error "lens without name (tag ~S) in configuration" tag-field))
+	  (let ((tags (remove "" (split-and-trim "," (or tag-field "")) :test #'string=)))
+	    (unless tags
+	      (error "lens ~S has no tag in configuration" name))
+	    (multiple-value-bind (fl-min fl-max)
+		(parse-range name "focal length" (get-field "focal length"))
+	      (multiple-value-bind (ap-min ap-max)
+		  (parse-range name "max aperture" (get-field "max aperture"))
+		(let ((lens (make-lens :name name
+				       :make (get-field "make")
+				       :serial-number (get-field "serial number")
+				       :min-focal-length fl-min
+				       :max-focal-length fl-max
+				       :max-aperture-at-min-focal-length ap-min
+				       :max-aperture-at-max-focal-length ap-max)))
+		  (dolist (tag tags)
+		    (let ((other (gethash tag lenses)))
+		      (when (and other (not (eq other lens)))
+			(error "lens tag ~S used for both ~S and ~S" tag (lens-name other) name)))
+		    (setf (gethash tag lenses) lens)))))))))))

@@ -28,4 +28,5 @@
     :components ((:file "tiff-tests")
 		 (:file "config-tests")
 		 (:file "report-tests")
-		 (:file "utils-tests")))
+		 (:file "utils-tests")
+		 (:file "lens-tests")))

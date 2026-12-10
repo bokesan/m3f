@@ -67,6 +67,7 @@ a configuration file with your lens data. The format is quite simple.
 Each lens starts with the line "[lens]" followed by the lens information.
 Empty lines and lines having "#" as the first non-whitespace character
 are skipped. The order of fields within a lens entry does not matter.
+The fields `name` and `tag` are required, all others are optional.
 Here is an example:
 
 ```

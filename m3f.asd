@@ -27,4 +27,5 @@
     :pathname "test"
     :components ((:file "tiff-tests")
 		 (:file "config-tests")
-		 (:file "report-tests")))
+		 (:file "report-tests")
+		 (:file "utils-tests")))

@@ -10,7 +10,6 @@ IFD0 (29 entries):
   0110 Model                        ASCII          14  "CFV 100C/907X"
   0112 Orientation                  SHORT           1  Rotate 90 CW
   0115 SamplesPerPixel              SHORT           1  3
-  0117 StripByteCounts              LONG            1  667648
   011A XResolution                  RATIONAL        1  72
   011B YResolution                  RATIONAL        1  72
   011C PlanarConfiguration          SHORT           1  Chunky
@@ -33,7 +32,6 @@ SubIFD0 (17 entries):
   0103 Compression                  SHORT           1  Uncompressed
   0106 PhotometricInterpretation    SHORT           1  Color Filter Array
   0115 SamplesPerPixel              SHORT           1  1
-  0117 StripByteCounts              LONG            1  210510336
   011C PlanarConfiguration          SHORT           1  Chunky
   C61A BlackLevel                   RATIONAL        1  4096
   C61D WhiteLevel                   SHORT           1  65535

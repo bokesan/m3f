@@ -8,7 +8,7 @@
 (defun volatile-tag-p (tag)
   "Does tag typically change between images?"
   (case tag
-    ((#x0111 #x0116 0x0117 ; actual image data
+    ((#x0111 #x0116 #x0117 ; actual image data
       #x0132 #x9003 #x9004 ; date/time
       #xA420 #xC65D ; unique IDs
       #x014A #x8769 #x927C ; IFDs

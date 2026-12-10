@@ -535,6 +535,12 @@ Otherwise, returns nil."
 	   (type (or null lens) lens)
 	   (type (or null rational) f-number focal-length)
 	   (type (or null pathname) output-dir))
+  (when (and lens (not focal-length))
+    (multiple-value-bind (min max) (lens-focal-length lens)
+      (cond ((/= min max)
+	     (error "~A is a zoom lens. Use --focallength to set the focal length." (lens-name lens)))
+	    ((plusp min)
+	     (setf focal-length min)))))
   (let* ((*read-images* t)
 	 (tiff (read-tiff file))
 	 (exif (find-ifd "ExifIFD0" tiff))
@@ -548,8 +554,6 @@ Otherwise, returns nil."
 	(error "This camera model and firmware version is not supported. Use --force to override.")))
     (unless exif
       (error "Exif IFD not found"))
-    (when (and lens (not focal-length))
-      (setf focal-length (lens-focal-length lens)))
     (when focal-length
       (set-tag-when-empty exif #x920A +RATIONAL+ focal-length :force force)
       (set-tag-when-empty exif #xA405 +SHORT+ (round (* focal-length 43/55)) :force force))

@@ -1,6 +1,5 @@
 (defpackage :utils
   (:use :cl)
-  (:import-from :alexandria :array-length)
   (:export :parse-as-rational
 	   :split-and-trim))
 
@@ -21,22 +20,20 @@ A float: two integers separated by `.'.
 
 The parts of rational and floats must not be empty
 and S must not contain any whitespace."
-  (let ((len (length s)))
-    (labels ((scan (p sep)
-	       (declare (type array-length p))
-	       (if (>= p len)
-		   t
-		   (let ((c (char s p)))
-		     (cond ((digit-char-p c) (scan (+ p 1) sep))
-			   (sep nil)
-			   ((find c "./") (scan (+ p 1) t))
-			   (t nil))))))
-      (if (scan 0 nil)
-	  (let ((x (read-from-string s)))
-	    (etypecase x
-	      (rational x)
-	      (float (rationalize x))))
-	  nil))))
+  (flet ((digits-p (x)
+	   (and (plusp (length x))
+		(every #'(lambda (c) (char<= #\0 c #\9)) x))))
+    (let ((sep (position-if #'(lambda (c) (find c "./")) s)))
+      (if (null sep)
+	  (and (digits-p s) (parse-integer s))
+	  (let ((left (subseq s 0 sep))
+		(right (subseq s (+ sep 1))))
+	    (when (and (digits-p left) (digits-p right))
+	      (let ((n (parse-integer left))
+		    (d (parse-integer right)))
+		(if (char= (char s sep) #\/)
+		    (if (zerop d) nil (/ n d))
+		    (+ n (/ d (expt 10 (length right))))))))))))
 
 
 (defun split-and-trim (sep string)

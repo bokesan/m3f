@@ -1,6 +1,6 @@
 (defpackage :cli
   (:use :cl)
-  (:import-from :clingon :option :option-value)
+  (:import-from :clingon :option :option-value :option-derive-error)
   (:import-from :utils :parse-as-rational)
   (:export :main))
 
@@ -114,7 +114,10 @@ Signal an error if that directory does not exist."
 	(let ((config (if config-file
 			  (config:read-config-file config-file)
 			  (config:load-config)))
-	      (lensinfo nil))
+	      (lensinfo nil)
+	      (output-dir (ensure-directory output-dir)))
+	  (when (and aperture-series (not f-number))
+	    (error "--aperture-series requires --fnumber"))
 	  (when lens
 	    (setf lensinfo (gethash lens (lenses:from-config config)))
 	    (unless lensinfo
@@ -149,7 +152,11 @@ Signal an error if that directory does not exist."
 			     (report:layout tiff)))))
 	      (end-of-file () (format t "error in ~S: end of file encountered, malformed tiff?~%" f)))
 	    (when aperture-series
-	      (setf f-number (next-f-number f-number aperture-series))))))))
+	      (let ((next (next-f-number f-number aperture-series)))
+		(unless (or next (null (cdr (member f files))))
+		  (error "aperture series exhausted: no stop after f/~F for ~A" f-number
+			 (cadr (member f files))))
+		(setf f-number next))))))))
 
 (defun top-level/options ()
   "Creates and returns the options for the top-level command"

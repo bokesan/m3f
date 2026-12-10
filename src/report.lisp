@@ -13,6 +13,16 @@
     (when val
       (format t "#x~4,'0x: ~S ~S ~S~%" tag val lens cam))))
 
+(defun byte-block-p (v &optional (length 17))
+  "Is V a byte vector of the given LENGTH whose first byte is 1?
+That is the form of Hasselblad's camera and lens info blocks."
+  (and (typep v '(vector (unsigned-byte 8)))
+       (= (length v) length)
+       (= (aref v 0) 1)))
+
+(defun integer-or-nil (v)
+  (if (integerp v) v nil))
+
 (defun summary (tiff &key (stream t) privacy)
   "Show metadata summary as in Phocus \"Capture Info\" tab."
   (labels ((label (s) (format stream "~14@A: " s))
@@ -22,13 +32,13 @@
 	   (val (s v)
 	     (label s)
 	     (format stream "~A~%" v))
-	   (valid-17-byte-p (v)
-	     (and (vectorp v) (= (length v) 17) (equal (aref v 0) 1))))
-    (let ((orientation (tag-value tiff #x0112))
+	   (valid-17-byte-p (v) (byte-block-p v)))
+    (let ((orientation (integer-or-nil (tag-value tiff #x0112)))
 	  (exposure-mode (tag-value tiff #x8822))
 	  (tag0017 (tag-value tiff #x0017))
 	  (tag0018 (tag-value tiff #x0018)))
-      (let ((device (tag-value tiff :default "" #x0110 #x0015))
+      (let ((device (let ((d (tag-value tiff #x0110 #x0015)))
+		      (if (stringp d) d "")))
 	    (firmware (tag-value tiff #x0131)))
 	(val "Device" (if (and firmware (plusp (length device)))
 			  (format nil "~A, firmware ~A" device firmware)
@@ -38,14 +48,15 @@
       (label "Dimensions")
       (let ((d (tag-value tiff #xC620))
 	    (crop (tag-value tiff #x0059)))
-	(when (and (vectorp d) (= (length d) 2))
+	(when (and (vectorp d) (= (length d) 2) (every #'integerp d))
 	  (let ((width (aref d 0))
 		(height (aref d 1))
 		(tall-p (portrait-orientation-p orientation)))
 	    (if tall-p
 		(format stream "~Ax~A" height width)
 		(format stream "~Ax~A" width height))
-	    (when (and (vectorp crop) (/= (aref crop 0) 1))
+	    (when (and (vectorp crop) (= (length crop) 5) (every #'integerp crop)
+		       (/= (aref crop 0) 1))
 	      (format stream ", crop mode ~A" (decode-crop-mode crop tall-p))))))
       (format stream "~%")
       (label "Lens")
@@ -81,9 +92,10 @@
 	  (1 (format stream "~A [E]~%" shutter))
 	  (t (format stream "~A [~S]~%" shutter mode))))
       (label "Aperture")
-      (when-let ((fnum (tag-value tiff #x829D #x9202)))
-		;; Phocus displays with trailing zero decimal, i.e. "f/4.0"
-		(format stream "f/~F" fnum))
+      (let ((fnum (tag-value tiff #x829D #x9202)))
+	(when (realp fnum)
+	  ;; Phocus displays with trailing zero decimal, i.e. "f/4.0"
+	  (format stream "f/~F" fnum)))
       (format stream "~%")
       (let ((mode (tag-value tiff #x9207))
 	    (compensation (tag-value tiff #x9204))
@@ -92,7 +104,7 @@
 	;; TODO: round compensation to 1/2 stop / 1/3 stop values, except in M
 	(label "Light Meter")
 	(format stream "~A" (metering-mode-name mode))
-	(when (and compensation (not (zerop compensation)))
+	(when (and (realp compensation) (not (zerop compensation)))
 	  ;; In M mode, Phocus does not show this field, so put it in parens
 	  (if manual-exposure-p
 	      (format stream " (exposure: ~,2@F EV)" compensation)
@@ -126,8 +138,9 @@
         (val "White Balance" wb))
       (when-let ((mode (tag-value tiff #x005B)))
         (label "Drive Mode")
-	(let ((count (and (/= mode 0) (/= mode 2) (tag-value tiff #x005C)))
-	      (name (decode-drive-mode mode)))
+	(let ((count (and (integerp mode) (/= mode 0) (/= mode 2)
+			  (integer-or-nil (tag-value tiff #x005C))))
+	      (name (or (decode-drive-mode mode) (format nil "Unknown (~S)" mode))))
 	  (if count
 	      (format stream "~A, image ~D" name count)
 	      (format stream "~A" name)))
@@ -139,7 +152,7 @@
   (or (tag-value tiff #xA431 #xC62F)
       ;; If the regular snr fields are missing or empty, try extracting from ImageUniqueID:
       (let ((s (tag-value tiff #xA420)))
-	(if (and (stringp s) (= (length s) 32))
+	(if (hex-string-p s 32)
 	    (let ((pc1 (code-char (read-hex s 12 14)))
 		  (pc2 (code-char (read-hex s 14 16)))
 		  (snr (read-hex s 16 24)))
@@ -340,7 +353,7 @@ If not, returns NIL."
   "Get raw quality from #x0013. Return NIL if not present."
   (declare (type tiff raw))
   (let ((values (tag-value raw #x0013)))
-    (if (and (vectorp values) (= (length values) 2))
+    (if (and (vectorp values) (= (length values) 2) (every #'integerp values))
 	(let ((flags (aref values 0))
 	      (depth (ash (aref values 1) -9)))
 	  (format nil "~A bit~A"

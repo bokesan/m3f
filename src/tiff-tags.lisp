@@ -24,10 +24,13 @@
 	 t))))
 
 
-(declaim (ftype (function ((signed-byte 33) (signed-byte 33)) real) apex-value))
+(declaim (ftype (function ((signed-byte 33) (signed-byte 33)) (or null real)) apex-value))
 (defun apex-value (n d)
-  "Return the APEX value of the rational N/D (signed or unsigned)."
-  (expt 2 (/ (/ n d) 2)))
+  "Return the APEX value of the rational N/D (signed or unsigned).
+Returns NIL if N/D is undefined or implausibly large."
+  (if (or (zerop d) (> (abs (/ n d)) 128))
+      nil
+      (expt 2 (/ (/ n d) 2))))
 
 (declaim (ftype (function ((unsigned-byte 16)) boolean) apex-tag-p))
 (defun apex-tag-p (tag)
@@ -241,7 +244,7 @@
 	    ;; The seconds half (also 16 characters) are the same as tag C65D.
 	    ;; Images exported from Phocus Mobile seem to have the higest bit of count set.
 	    ,#'(lambda (s)
-		 (if (and (stringp s) (= (length s) 32))
+		 (if (hex-string-p s 32)
 		     (let ((pc1 (code-char (read-hex s 12 14)))
 			   (pc2 (code-char (read-hex s 14 16)))
 			   (snr (read-hex s 16 24))

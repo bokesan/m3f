@@ -106,7 +106,7 @@ The second value is T if the focal length is exact or NIL if it was approximated
        (get-output-stream-string s)))))
 
 (defun decode-0017 (v)
-  (if (and (vectorp v) (= (length v) 17))
+  (if (and (typep v '(vector (unsigned-byte 8))) (= (length v) 17))
       (format nil "
      ~2,'0x, AF: ~A, ~
 TS: 20~2,'0x-~2,'0x-~2,'0x ~2,'0x:~2,'0x:~2,'0x~A, ~

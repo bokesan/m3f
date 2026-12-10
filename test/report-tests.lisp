@@ -32,3 +32,36 @@ GPS Coordinate: ?
     Drive Mode: Single Shot
 "
 	     (get-output-stream-string s)))))
+
+(defun corrupted-copy (bytes pos value)
+  (let ((copy (copy-seq bytes)))
+    (setf (aref copy pos) value)
+    copy))
+
+(test summary-of-corrupted-files
+      ;; Overwrite single bytes in the metadata area. Reading may fail with a
+      ;; clean EOF or format error, but if it succeeds, the summary must not fail.
+      (let ((bytes (with-open-file (in "test/resources/raw1.3FR" :element-type '(unsigned-byte 8))
+		     (let ((buf (make-array (file-length in) :element-type '(unsigned-byte 8))))
+		       (read-sequence buf in)
+		       buf)))
+	    (path (uiop:tmpize-pathname (merge-pathnames "m3f-report-test.3FR"
+							 (uiop:temporary-directory))))
+	    (failures '()))
+	(unwind-protect
+	     (loop for pos from 0 below (min 4000 (length bytes)) by 7
+		   for value = (case (mod pos 3) (0 #xFF) (1 0) (t (logand (* pos 37) #xFF)))
+		   do (with-open-file (out path :direction :output :if-exists :supersede
+						:element-type '(unsigned-byte 8))
+			(write-sequence (corrupted-copy bytes pos value) out))
+		      (let ((tiff (handler-case (let ((*error-output* (make-broadcast-stream)))
+						  (tiff:read-tiff path))
+				    (end-of-file () nil)
+				    (simple-error () nil))))
+			(when tiff
+			  (handler-case
+			      (report:summary tiff :stream (make-broadcast-stream))
+			    (error (e)
+			      (push (format nil "byte ~D = ~D: ~A" pos value e) failures))))))
+	  (delete-file path))
+	(is (null failures) "summary failed for corrupted files:~%~{  ~A~%~}" failures)))

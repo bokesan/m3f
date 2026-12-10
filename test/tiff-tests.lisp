@@ -45,9 +45,14 @@
 	  (is (member (read-tiff-outcome p) '(:ok :eof :format-error))))))
 
 (test ifd-loop
-      ;; IFD at 8 with no entries whose next-IFD pointer refers to itself
+      ;; IFD at 8 with no entries whose next-IFD pointer refers to itself:
+      ;; skipped for display, an error when reading images for writing.
       (with-temp-tiff (p #(#x49 #x49 42 0 8 0 0 0  0 0  8 0 0 0))
-	(is (eq :format-error (read-tiff-outcome p)))))
+	(is (eq :ok (read-tiff-outcome p)))
+	(is (= 1 (length (tiff-ifds (let ((*error-output* (make-broadcast-stream)))
+				       (read-tiff p))))))
+	(let ((*read-images* t))
+	  (is (eq :format-error (read-tiff-outcome p))))))
 
 (test unknown-type-and-huge-count
       ;; IFD with two entries: tag #x1234 of unknown type 99, and tag #x1235 of type LONG

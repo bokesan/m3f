@@ -14,7 +14,7 @@
 	   :metering-mode-name
            :decode-orientation :portrait-orientation-p
 	   :volatile-tag-p :sensitive-tag-p
-	   :read-hex
+	   :read-hex :hex-string-p
            :region :region-start :region-end :region-description))
 
 (in-package :tiff)
@@ -22,6 +22,12 @@
 
 (defparameter *read-images* nil
   "Read image data when parsing TIFF?")
+
+(defun hex-string-p (s &optional length)
+  "Is S a string of hex digits (of the given LENGTH, if specified)?"
+  (and (stringp s)
+       (or (null length) (= (length s) length))
+       (every #'(lambda (c) (digit-char-p c 16)) s)))
 
 (declaim (inline read-hex))
 (defun read-hex (s start end)
@@ -93,7 +99,8 @@
     (search-ifds (tiff-ifds raw))))
 
 (defun tag-value (raw &rest tags)
-  "Return the value of the first tag that is present and has a non-empty value."
+  "Return the value of the first tag that is present and has a non-empty value.
+Values that could not be read (:EOF) count as absent."
   (declare (type tiff raw))
   (do ((tags tags (cdr tags))
        (default nil))
@@ -104,7 +111,7 @@
 		 (setq default (car tags)))
 	  (when-let ((entry (find-tag raw tag)))
             (let ((value (ifd-entry-values entry)))
-	      (unless (or (null value) (equalp value ""))
+	      (unless (or (null value) (equalp value "") (eq value :EOF))
 		(return-from tag-value value))))))))
 
 
@@ -329,6 +336,18 @@
 (defun warn-tiff (control &rest args)
   (format *error-output* "warning: ~?~%" control args))
 
+(defun ifd-loop-p (name num addr)
+  "Check whether the IFD at ADDR has already been read, and mark it as read.
+A loop is an error when reading image data (for writing); otherwise it is
+reported as a warning and T is returned, so that the caller skips the IFD."
+  (cond ((gethash addr *visited-ifds*)
+	 (when *read-images*
+	   (error "invalid TIFF: ~A~D at 0x~8,'0X was already read (IFD loop)" name num addr))
+	 (warn-tiff "~A~D at 0x~8,'0X was already read (IFD loop), skipping" name num addr)
+	 t)
+	(t (setf (gethash addr *visited-ifds*) t)
+	   nil)))
+
 (defun next-ifd-name (name)
   (cons (car name) (1+ (cdr name))))
 
@@ -363,7 +382,7 @@
   "Read a chain of IFDs starting at ADDR, returning a vector."
   (let ((ifds '()))
     (do ((ifd-num 0 (+ ifd-num 1)))
-	((zerop addr))
+	((or (zerop addr) (ifd-loop-p ifd-type ifd-num addr)))
       (handler-case
 	  (multiple-value-bind (ifd next-addr)
 	      (parse-ifd buf tiff (cons ifd-type ifd-num) addr)
@@ -405,14 +424,17 @@
 	   (let ((ifds '()))
 	     (dotimes (i count)
 	       (let ((addr (get-u32 buf (+ xoffs (* 4 i)))))
-		 (handler-case
-		     (multiple-value-bind (ifd next-addr)
-			 (parse-ifd buf tiff (cons name i) addr)
-		       (unless (zerop next-addr)
-			 (error "SubIFD with count ~S chained" count))
-		       (push ifd ifds))
-		   (end-of-file ()
-		     (warn-tiff "EOF while reading ~A~D at 0x~8,'0X" name i addr)))))
+		 (unless (ifd-loop-p name i addr)
+		   (handler-case
+		       (multiple-value-bind (ifd next-addr)
+			   (parse-ifd buf tiff (cons name i) addr)
+			 (unless (zerop next-addr)
+			   (when *read-images*
+			     (error "~A~D: SubIFD with count ~S chained" name i count))
+			   (warn-tiff "~A~D: SubIFD with count ~S chained, ignoring the chain" name i count))
+			 (push ifd ifds))
+		     (end-of-file ()
+		       (warn-tiff "EOF while reading ~A~D at 0x~8,'0X" name i addr))))))
 	     (coerce (nreverse ifds) 'vector))))))
 
 (defun u32-vector (values what)
@@ -426,9 +448,6 @@
 
 (defun parse-ifd (buf raw name offs)
   "Parse IFD. Returns two values: the IFD and the address of the next IFD."
-  (when (gethash offs *visited-ifds*)
-    (error "invalid TIFF: ~A~A at 0x~8,'0X was already read (IFD loop)" (car name) (cdr name) offs))
-  (setf (gethash offs *visited-ifds*) t)
   (let* ((num-entries (get-u16 buf offs))
 	 (entries (progn
 		    (check-range buf offs (+ 2 (* num-entries 12) 4))
@@ -473,7 +492,14 @@
 	     (setf (ifd-entry-ifds entry) (read-sub-ifds buf raw "MakerNote" voffs 1)))))
 	(setf (aref entries i) entry)))
     (unless (= (length strip-offsets) (length strip-byte-counts))
-      (error "StripOffsets / StripByteCounts mismatch: ~S ~S" (length strip-offsets) (length strip-byte-counts)))
+      ;; Only fatal when the image data is needed (for writing).
+      (when *read-images*
+	(error "StripOffsets / StripByteCounts mismatch in ~A~A: ~S ~S"
+	       (car name) (cdr name) (length strip-offsets) (length strip-byte-counts)))
+      (warn-tiff "StripOffsets / StripByteCounts mismatch in ~A~A: ~S ~S, ignoring strips"
+		 (car name) (cdr name) (length strip-offsets) (length strip-byte-counts))
+      (setf strip-offsets nil
+	    strip-byte-counts nil))
     (dotimes (i (length strip-offsets))
       (note-region raw (aref strip-offsets i) (aref strip-byte-counts i)
 		   (format nil "~a~a strip ~d/~d" (car name) (cdr name) (1+ i) (length strip-offsets))))

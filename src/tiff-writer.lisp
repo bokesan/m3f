@@ -547,14 +547,17 @@ Otherwise, returns nil."
 (defun native-lens-p (tiff)
   "Was the image taken with a native (electronically connected) lens?
 Checks the Hasselblad MakerNote, which is written by the camera and never
-modified by us: native lenses report their serial number (#x0061) and a
-focal length code (byte 14 of #x0017). Both are absent with dumb adapters
-or on technical cameras."
+modified by us. With a native lens, it contains a lens info block (#x0018)
+and a focal length code (byte 14 of #x0017); the CFV 100C also records the
+lens serial number (#x0061), the CFV II 50C does not. All are absent with
+dumb adapters or on technical cameras. Any one of them counts."
   (let ((makernote (find-ifd "MakerNote0" tiff)))
     (when makernote
       (let ((snr (find-entry makernote #x0061))
+	    (lens-info (find-entry makernote #x0018))
 	    (info (find-entry makernote #x0017)))
 	(or (and snr (not (empty-value-p snr)))
+	    (and lens-info (not (empty-value-p lens-info)))
 	    (and info
 		 (let ((v (ifd-entry-values info)))
 		   (and (typep v '(vector (unsigned-byte 8)))

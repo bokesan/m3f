@@ -530,6 +530,35 @@ Otherwise, returns nil."
 	  *supported-cameras*)))
 
 
+(defun native-lens-p (tiff)
+  "Was the image taken with a native (electronically connected) lens?
+Checks the Hasselblad MakerNote, which is written by the camera and never
+modified by us: native lenses report their serial number (#x0061) and a
+focal length code (byte 14 of #x0017). Both are absent with dumb adapters
+or on technical cameras."
+  (let ((makernote (find-ifd "MakerNote0" tiff)))
+    (when makernote
+      (let ((snr (find-entry makernote #x0061))
+	    (info (find-entry makernote #x0017)))
+	(or (and snr (not (empty-value-p snr)))
+	    (and info
+		 (let ((v (ifd-entry-values info)))
+		   (and (typep v '(vector (unsigned-byte 8)))
+			(= (length v) 17)
+			(/= 0 (aref v 14))))))))))
+
+(defun check-writable (file tiff force)
+  "Signal an error if FILE (already read as TIFF) must not be modified.
+Files taken with a native lens are never modified, even with FORCE."
+  (when (native-lens-p tiff)
+    (error "taken with a native lens~@[ (~A)~]; such files are never modified"
+	   (let ((lens (tag-value tiff #xA434))) (and (stringp lens) lens))))
+  (unless force
+    (unless (string-equal (pathname-type file) "3FR")
+      (error "Only .3FR files are supported. Use --force to override."))
+    (unless (writing-supported-p tiff)
+      (error "This camera model and firmware version is not supported. Use --force to override."))))
+
 (defun write-metadata (file &key lens f-number focal-length output-dir force)
   (declare (type (or string pathname) file)
 	   (type (or null lens) lens)
@@ -537,17 +566,14 @@ Otherwise, returns nil."
 	   (type (or null pathname) output-dir))
   (when (and lens (not focal-length))
     (setf focal-length (default-focal-length lens)))
+  ;; Check on a cheap metadata-only read before reading the image data.
+  (check-writable file (read-tiff file) force)
   (let* ((*read-images* t)
 	 (tiff (read-tiff file))
 	 (exif (find-ifd "ExifIFD0" tiff))
 	 (name (if output-dir
 		   (merge-pathnames (file-namestring file) output-dir)
 		   file)))
-    (unless force
-      (unless (string-equal (pathname-type file) "3FR")
-	(error "Only .3FR files are supported. Use --force to override."))
-      (unless (writing-supported-p tiff)
-	(error "This camera model and firmware version is not supported. Use --force to override.")))
     (unless exif
       (error "Exif IFD not found"))
     (when focal-length

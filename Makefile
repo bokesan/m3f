@@ -21,6 +21,7 @@ unit-tests:
 test: m3f
 	test/test-output.sh
 	test/test-native-lens.sh
+	test/test-lens-replace.sh
 	test/test-writing.sh test/resources/dark_907x.3FR.xz
 	test/test-writing.sh test/resources/dark50.3FR.xz
 

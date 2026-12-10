@@ -211,7 +211,9 @@ Signal an error if that directory does not exist."
     :description "destination folder when writing metadata")
    (clingon:make-option
     :flag :long-name "force" :key :force
-    :description "force writing metadata for non-supported cameras or files")
+    :description "force writing metadata for non-supported cameras or files,
+and allow replacing existing values and a previously set lens.
+Files taken with a native lens are never modified.")
    (clingon:make-option
     :integer
     :short-name #\X

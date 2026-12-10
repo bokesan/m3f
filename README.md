@@ -103,6 +103,10 @@ Setting the lens and aperture:
 The name you use with the `--lens` option is matched against the names you
 gave in the `tag` field of that lens. Matching ignores case.
 
+If a different lens has already been set in a file, `m3f` will not change
+the file unless you use `--force`. In that case, all lens fields
+are replaced, including the focal length.
+
 For prime lenses, the focal length from the lens data will be used, so
 you don't need to specify it. For zoom lenses, include the focal length:
 

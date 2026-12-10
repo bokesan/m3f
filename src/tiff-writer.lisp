@@ -512,6 +512,20 @@ Otherwise, returns nil."
 		(insert-entry entries entry))))))
 
 
+(defun remove-tag (ifd tag)
+  (setf (ifd-entries ifd)
+	(remove tag (ifd-entries ifd) :key #'ifd-entry-tag)))
+
+(defun current-lens-name (tiff)
+  "The lens name (LensModel) in the Exif IFD, or NIL if there is none."
+  (let* ((exif (find-ifd "ExifIFD0" tiff))
+	 (entry (and exif (find-entry exif #xA434))))
+    (and entry
+	 (not (empty-value-p entry))
+	 (stringp (ifd-entry-values entry))
+	 (ifd-entry-values entry))))
+
+
 (defparameter *supported-cameras*
   '(("Hasselblad CFV II 50C/907X" "1.5.2")
     ("Hasselblad CFV II 50C/Electronic Shutter" "1.5.2")
@@ -547,12 +561,17 @@ or on technical cameras."
 			(= (length v) 17)
 			(/= 0 (aref v 14))))))))))
 
-(defun check-writable (file tiff force)
+(defun check-writable (file tiff lens force)
   "Signal an error if FILE (already read as TIFF) must not be modified.
-Files taken with a native lens are never modified, even with FORCE."
+Files taken with a native lens are never modified, even with FORCE.
+Replacing a different lens requires FORCE."
   (when (native-lens-p tiff)
     (error "taken with a native lens~@[ (~A)~]; such files are never modified"
 	   (let ((lens (tag-value tiff #xA434))) (and (stringp lens) lens))))
+  (let ((current (current-lens-name tiff)))
+    (when (and lens current (not force)
+	       (string/= current (lens-name lens)))
+      (error "lens is already set to ~S. Use --force to replace it." current)))
   (unless force
     (unless (string-equal (pathname-type file) "3FR")
       (error "Only .3FR files are supported. Use --force to override."))
@@ -567,7 +586,7 @@ Files taken with a native lens are never modified, even with FORCE."
   (when (and lens (not focal-length))
     (setf focal-length (default-focal-length lens)))
   ;; Check on a cheap metadata-only read before reading the image data.
-  (check-writable file (read-tiff file) force)
+  (check-writable file (read-tiff file) lens force)
   (let* ((*read-images* t)
 	 (tiff (read-tiff file))
 	 (exif (find-ifd "ExifIFD0" tiff))
@@ -576,17 +595,33 @@ Files taken with a native lens are never modified, even with FORCE."
 		   file)))
     (unless exif
       (error "Exif IFD not found"))
-    (when focal-length
-      (set-tag-when-empty exif #x920A +RATIONAL+ focal-length :force force)
-      (set-tag-when-empty exif #xA405 +SHORT+ (round (* focal-length 43/55)) :force force))
+    (let* ((previous-lens (current-lens-name tiff))
+	   ;; check-writable ensured that replacing a different lens is forced
+	   (replacing-p (and lens previous-lens
+			     (string/= previous-lens (lens-name lens)))))
+      (cond (replacing-p
+	     ;; The focal length belongs to the replaced lens: set or remove it.
+	     (cond (focal-length
+		    (set-tag exif #x920A +RATIONAL+ focal-length)
+		    (set-tag exif #xA405 +SHORT+ (round (* focal-length 43/55))))
+		   (t
+		    (remove-tag exif #x920A)
+		    (remove-tag exif #xA405))))
+	    (focal-length
+	     (set-tag-when-empty exif #x920A +RATIONAL+ focal-length :force force)
+	     (set-tag-when-empty exif #xA405 +SHORT+ (round (* focal-length 43/55)) :force force))))
     (when f-number
       (set-tag-when-empty exif #x829D +RATIONAL+ f-number :force force))
     (when lens
-      (set-tag-when-empty exif #xA434 +ASCII+ (lens-name lens) :force force)
-      (when (lens-make lens)
-	(set-tag exif #xA433 +ASCII+ (lens-make lens)))
-      (when (lens-serial-number lens)
-	(set-tag exif #xA435 +ASCII+ (lens-serial-number lens)))
+      ;; The lens fields are written as a unit, so that no field of a
+      ;; previous lens remains.
+      (set-tag exif #xA434 +ASCII+ (lens-name lens))
+      (if (lens-make lens)
+	  (set-tag exif #xA433 +ASCII+ (lens-make lens))
+	  (remove-tag exif #xA433))
+      (if (lens-serial-number lens)
+	  (set-tag exif #xA435 +ASCII+ (lens-serial-number lens))
+	  (remove-tag exif #xA435))
       (set-tag exif #xA432 +RATIONAL+
 	       (vector
 		(lens-min-focal-length lens)

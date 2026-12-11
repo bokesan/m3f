@@ -2,7 +2,7 @@
 
 List or modify metadata of Hasselblad raw files.
 
-*Note:* since version 13.68 from 2026-12-11, ExifTool has write support for 3FR files. Because 
+*Note:* since version 13.68 from 2026-12-10, ExifTool has write support for 3FR files. Because 
 of this, `m3f` is unlikely to see further development, as the missing write support in ExifTool
 was the main reason to start this project. 
 
